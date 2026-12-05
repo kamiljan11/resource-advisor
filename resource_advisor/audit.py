@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import sys
 import time
 from pathlib import Path
@@ -18,8 +19,8 @@ def state_dir() -> Path:
 def private_state_dir() -> Path:
     """The state dir, created if needed and always set to 0700 (also fixes installs made with looser modes)."""
     d = state_dir()
-    d.mkdir(mode=0o700, parents=True, exist_ok=True)
-    os.chmod(d, 0o700)
+    d.mkdir(mode=stat.S_IRWXU, parents=True, exist_ok=True)
+    d.chmod(stat.S_IRWXU)  # owner only (0700), also when an older install left it wider
     return d
 
 
