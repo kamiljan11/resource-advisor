@@ -13,6 +13,7 @@ import os
 import secrets
 import signal
 import subprocess
+import threading
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -83,11 +84,16 @@ class Actions:
         self._sleep = sleep
         self._uid = os.getuid() if my_uid is None else my_uid
         self._plans: dict[str, Plan] = {}
+        self._lock = threading.Lock()  # the HTTP server is threaded; plans are created and consumed concurrently
         self.llm_advice: dict[str, dict[str, str]] = {}  # candidate id -> {"verdict","note"}; advice only
+        self.disabled_reason = ""  # non-empty = every preview is refused (e.g. broken config)
 
     # ---------- preview ----------
     def preview(self, ids: Iterable[str]) -> dict[str, Any]:
         wanted = list(dict.fromkeys(ids))
+        if self.disabled_reason:
+            audit.log("refuse", reason=self.disabled_reason)
+            return {"error": self.disabled_reason}
         if not wanted:
             return {"error": "nothing selected"}
         if len(wanted) > MAX_ITEMS_PER_BATCH:
@@ -121,9 +127,10 @@ class Actions:
             audit.log("refuse", reason="too many processes", count=len(targets))
             return {"error": f"This would end more than {MAX_PROCESSES_PER_BATCH} processes. Select fewer items."}
         plan = Plan(secrets.token_urlsafe(16), time.time(), "term", items, targets, refused, llm_warn)
-        self._gc()
-        if targets:
-            self._plans[plan.id] = plan
+        with self._lock:
+            self._gc()
+            if targets:
+                self._plans[plan.id] = plan
         audit.log("preview", plan=plan.id, items=[i["label"] for i in items], refused=refused,
                   processes=sum(1 for t in targets if t.kind == "proc"),
                   containers=sum(1 for t in targets if t.kind == "container"))
@@ -132,15 +139,16 @@ class Actions:
             out["plan_id"] = ""
         return out
 
-    def _gc(self) -> None:
+    def _gc(self) -> None:  # caller holds self._lock
         now = time.time()
-        for k in [k for k, p in self._plans.items() if now - p.created > PLAN_TTL_S]:
-            del self._plans[k]
+        for key in [k for k, plan in self._plans.items() if now - plan.created > PLAN_TTL_S]:
+            self._plans.pop(key, None)
 
     def _take(self, plan_id: str, stage: str) -> Plan | None:
-        self._gc()
-        p = self._plans.pop(plan_id, None)  # single use
-        return p if p and p.stage == stage else None
+        with self._lock:
+            self._gc()
+            plan = self._plans.pop(plan_id, None)  # single use
+        return plan if plan and plan.stage == stage else None
 
     def _still_same(self, ref: str) -> bool:
         pid, ticks = _parse_proc_ref(ref)
@@ -187,7 +195,8 @@ class Actions:
         }
         if survivors:
             fp = Plan(secrets.token_urlsafe(16), time.time(), "kill", plan.items, survivors, [])
-            self._plans[fp.id] = fp
+            with self._lock:
+                self._plans[fp.id] = fp
             result["force_plan_id"] = fp.id
         audit.log("stop", plan=plan.id, sent=[t.label for t in done], survivors=result["survivors"],
                   skipped=skipped, failed=failed)
@@ -219,7 +228,8 @@ def _docker_stop(container_id: str) -> bool:
     if not container_id.isalnum():
         return False
     try:
-        subprocess.run(["docker", "stop", "--time", "20", container_id], capture_output=True, timeout=60, check=True)
+        # 60 s grace: databases inside need time to flush before docker escalates to SIGKILL
+        subprocess.run(["docker", "stop", "--time", "60", container_id], capture_output=True, timeout=120, check=True)
         return True
     except (OSError, subprocess.SubprocessError):
         return False

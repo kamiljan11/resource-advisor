@@ -50,6 +50,34 @@ UNSAVED_WORK_NAMES = frozenset({
 # AI agent sessions: ending them (or their tool servers) loses work in progress.
 AGENT_SESSION_NAMES = frozenset({"claude", "claude-desktop", "Claude", "codex", "aider", "gemini", "cursor-agent"})
 
+# Database engines: a stop can lose unflushed writes, and they often need longer than the polite-quit wait.
+DATABASE_NAMES = frozenset({"postgres", "postmaster", "mysqld", "mariadbd", "mongod", "redis-server", "valkey-server",
+                            "clickhouse-server", "cockroach", "influxd", "etcd", "elasticsearch", "opensearch",
+                            "memcached", "couchdb", "neo4j", "cassandra", "sqlservr", "beam.smp", "qdrant", "minio",
+                            "milvus", "weaviate", "meilisearch", "typesense", "kafka", "zookeeper", "nats-server"})
+
+# Programs that may be in the middle of writing a backup, restore or copy. Quiet CPU does not mean idle (they wait
+# on disk or network), so they are never *suggested*; the user may still choose to stop them ("your call").
+WRITER_NAMES = frozenset({"restic", "borg", "rsync", "rclone", "duplicity", "pg_dump", "pg_restore", "pg_basebackup",
+                          "mysqldump", "mongodump", "mongorestore", "dd", "cp", "mv", "tar", "zstd", "xz", "gzip",
+                          "ffmpeg", "apt", "apt-get", "dpkg", "snapd", "flatpak", "pip", "npm", "git"})
+
+
+def is_writer(proc) -> bool:
+    return _matches_any(proc.name, WRITER_NAMES) or _matches_any(proc.exe_name, WRITER_NAMES)
+
+# Words that mark a database in a container image name ("postgres:16", "timescale/timescaledb", ...).
+# Same engines as DATABASE_NAMES (tests keep the two lists in step) plus image-only names.
+DATABASE_IMAGE_WORDS = ("postgres", "mysql", "mariadb", "mongo", "redis", "valkey", "clickhouse", "cockroach", "influx",
+                        "etcd", "elasticsearch", "opensearch", "memcached", "couchdb", "neo4j", "cassandra",
+                        "timescale", "mssql", "rabbitmq", "kafka", "pgvector", "qdrant", "minio", "milvus",
+                        "weaviate", "meilisearch", "typesense", "zookeeper", "nats")
+
+
+def is_database_image(image: str) -> bool:
+    return any(w in image.lower() for w in DATABASE_IMAGE_WORDS)
+
+
 # Game launchers and games in progress (the user may be playing).
 GAMING_NAMES = frozenset({"steam", "steamwebhelper", "gamescope", "lutris", "heroic", "wine", "wineserver",
                           "wine64-preloader", "proton"})
@@ -103,6 +131,8 @@ def process_protection(
         return "part of an AI agent session (its tools)"
     if any(_matches_any(n, UNSAVED_WORK_NAMES) for n in names):
         return "may hold unsaved work (editor, office, terminal)"
+    if any(_matches_any(n, DATABASE_NAMES) for n in names):
+        return "database engine (stop it with its own tools so no writes are lost)"
     if any(_matches_any(n, GAMING_NAMES) for n in names):
         return "game or game launcher (close it in the app)"
     if extra_names and any(_matches_any(n, extra_names) for n in names):
@@ -133,6 +163,8 @@ def session_descendants(procs: Iterable[Proc]) -> frozenset[int]:
 
 def container_protection(c: Container, extra_patterns: Iterable[str] = ()) -> str:
     """Return why container `c` must never be offered, or ""."""
+    if c.auto_remove:
+        return "started with --rm: docker would delete it on stop"
     fields = [_norm(c.name), _norm(c.project), _norm(c.image)]
     for pat in (*CONTAINER_SECRET_PATTERNS, *extra_patterns):
         p = _norm(pat)

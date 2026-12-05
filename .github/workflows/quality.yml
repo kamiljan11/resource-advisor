@@ -43,7 +43,9 @@ jobs:
           python -m build --sdist --wheel --outdir dist .
           unzip -l dist/*.whl | grep -q 'resource_advisor/ui.html'
       - name: Smoke (dry-run report on the runner)
-        run: resource-advisor --report | head -5 | grep -q "dry run, nothing is changed"
+        run: |
+          out="$(resource-advisor --report)"
+          grep -q "dry run, nothing is changed" <<<"$out"
 
   gitleaks:
     name: Gitleaks secrets scan
@@ -66,7 +68,8 @@ jobs:
     name: Semgrep SAST
     runs-on: ubuntu-latest
     container:
-      image: semgrep/semgrep
+      image: semgrep/semgrep@sha256:0c8dfa7aa1ca8c50233ec9110e8cd88d139dedd603d56507493f74c6f4b3e062 # latest on 2026-12-05
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Semgrep scan

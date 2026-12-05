@@ -250,9 +250,12 @@ def parse_docker(ps_text: str, stats_text: str, started_text: str, now: float) -
                 cpu = 0.0
             stats[parts[0][:12]] = (mem_mb(parts[1]), cpu)
     started: dict[str, float | None] = {}
+    auto_remove: dict[str, bool] = {}
     for line in started_text.splitlines():
         parts = line.split("\t")
         if len(parts) >= 2:
+            # unknown (column missing) counts as auto-remove: a stop must never be able to delete
+            auto_remove[parts[0][:12]] = len(parts) < 3 or parts[2].strip().lower() != "false"
             ts = re.sub(r"\.\d+", "", parts[1].strip()).replace("Z", "+00:00")
             try:
                 started[parts[0][:12]] = max(0.0, now - datetime.fromisoformat(ts).timestamp())
@@ -266,7 +269,7 @@ def parse_docker(ps_text: str, stats_text: str, started_text: str, now: float) -
         cid = parts[0][:12]
         mem, cpu = stats.get(cid, (0.0, 0.0))
         out.append(Container(id=cid, name=parts[1], project=parts[2], image=parts[3], mem_mb=mem, cpu_pct=cpu,
-                             age_s=started.get(cid)))
+                             age_s=started.get(cid), auto_remove=auto_remove.get(cid, True)))
     return out
 
 
@@ -280,7 +283,7 @@ def collect_containers(warnings: list[str], now: float) -> list[Container]:
         if not ids:
             return []
         stats = _run(["docker", "stats", "--no-stream", "--format", "{{.ID}}\t{{.MemUsage}}\t{{.CPUPerc}}"], 60)
-        started = _run(["docker", "inspect", "-f", "{{.Id}}\t{{.State.StartedAt}}", *ids])
+        started = _run(["docker", "inspect", "-f", "{{.Id}}\t{{.State.StartedAt}}\t{{.HostConfig.AutoRemove}}", *ids])
     except (OSError, subprocess.SubprocessError) as e:
         warnings.append(f"Docker not measured: {type(e).__name__} (is your user in the docker group?)")
         return []
@@ -387,6 +390,25 @@ def snapshot(sample_s: float = 2.0, with_disk: bool = True) -> Snapshot:
         procs=procs, containers=collect_containers(warnings, now),
         disk=collect_disk(warnings, Path.home()) if with_disk else [], totals=totals, warnings=warnings,
     )
+
+
+def parse_tcp_owner(table_text: str, client_port: int, server_port: int) -> int | None:
+    """Owner uid of the loopback socket (127.0.0.1:client_port -> 127.0.0.1:server_port) in /proc/net/tcp text."""
+    local = f"0100007F:{client_port:04X}"
+    remote = f"0100007F:{server_port:04X}"
+    for line in table_text.splitlines()[1:]:
+        cols = line.split()
+        if len(cols) > 7 and cols[1] == local and cols[2] == remote:
+            try:
+                return int(cols[7])
+            except ValueError:
+                return None
+    return None
+
+
+def tcp_peer_uid(client_port: int, server_port: int) -> int | None:
+    """uid owning the client end of a loopback connection to our server, None when it cannot be found."""
+    return parse_tcp_owner(_read(PROC / "net" / "tcp"), client_port, server_port)
 
 
 def proc_identity(pid: int) -> tuple[int, int] | None:

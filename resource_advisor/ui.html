@@ -96,7 +96,13 @@
 
 <script>
 "use strict";
-const TOKEN = "__TOKEN__";
+// The token arrives in the URL fragment (never sent to the server in the URL), is kept for this tab only and removed
+// from the address bar so it is not left in history or a copied link.
+const TOKEN = (() => {
+  const m = location.hash.match(/t=([A-Za-z0-9_-]+)/);
+  if (m) { sessionStorage.setItem("ra-token", m[1]); history.replaceState(null, "", location.pathname); }
+  return sessionStorage.getItem("ra-token") || "";
+})();
 const VERDICT_TEXT = { suggest_stop: "suggest stop", review: "your call", keep: "keep", protected: "protected" };
 const selected = new Set();
 let report = null;
@@ -113,8 +119,12 @@ function el(tag, props = {}, ...kids) {
 async function api(path, body) {
   const opt = { headers: { "X-Token": TOKEN } };
   if (body !== undefined) { opt.method = "POST"; opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
-  const r = await fetch(path, opt);
+  let r;
+  try { r = await fetch(path, opt); } catch (e) {
+    return { error: "The app is not running any more (it closes after 20 min unused). Open it again from the desktop icon." };
+  }
   const data = await r.json().catch(() => ({ error: "bad response" }));
+  if (r.status === 403 && !TOKEN) data.error = "Open this page from the desktop icon (the link carries a one-time key).";
   if (!r.ok && !data.error) data.error = "HTTP " + r.status;
   return data;
 }
@@ -180,6 +190,7 @@ async function load(refresh) {
 }
 async function loadAudit() {
   const r = await api("/api/audit");
+  if (r.error) { $("audit").replaceChildren(el("li", { text: "Audit log not available: " + r.error })); return; }
   $("audit").replaceChildren(...(r.entries || []).reverse().map((e) =>
     el("li", { text: e.ts + " " + e.action + " " + JSON.stringify(Object.fromEntries(Object.entries(e).filter(([k]) => !["ts", "action"].includes(k)))) })));
 }

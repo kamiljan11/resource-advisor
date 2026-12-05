@@ -18,6 +18,8 @@ Option 3. Zero dependencies, any browser, easy to test (the server is plain func
 collector. Login integration is a freedesktop autostart entry plus `notify-send`.
 
 ## Consequences
-- The local API needs web-style protection: loopback bind, Host check, per-run token, Origin check (done, tested).
+- The local API needs web-style protection: loopback bind, same-user peer check (`/proc/net/tcp`), Host check,
+  per-run token passed in the URL fragment (kept in a 0600 `ui.json` for reopening, never inside the page), Origin
+  check, rate-limited refusal log (done, tested).
 - The server exits after 20 minutes without the page, so it costs nothing while closed.
 - A future native shell (tray) can reuse `server.py` unchanged.

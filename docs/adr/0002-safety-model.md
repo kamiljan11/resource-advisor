@@ -18,3 +18,13 @@ Date: 2026-12-05. Status: accepted.
 ## Consequences
 Users may see fewer suggestions than they expect (desktop apps are "your call", services are protected). This is
 intended: a missed saving is cheap, a wrong stop is not.
+
+Cost: the second opinion runs through the user's own Claude Code login (subscription), never an API key, so it adds
+no per-call bill; it uses the plan's usage limits, one call per click, one call at a time. Without the `claude` CLI the
+app works on rules only. Settings that cannot be read disable stopping (fail closed) instead of falling back to
+defaults that might miss the user's own protection.
+
+Databases: a database *process* running on the host is protected (stopping it by signal can lose writes). An idle
+container *stack* that includes a database can still be suggested, because `docker stop` asks the engine to shut
+down cleanly and waits 60 s before it escalates; the reason line says so. Containers started with `--rm` are always
+protected, because docker deletes them when they stop.

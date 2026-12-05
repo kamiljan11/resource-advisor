@@ -25,10 +25,25 @@ class Config:
     min_age_minutes: float = 10.0
     login_delay_s: float = 90.0
     warnings: list[str] = field(default_factory=list)
+    # True when the file exists but could not be read as intended: the user's own protection may be missing, so
+    # stopping is disabled until it is fixed (fail closed). The report still works.
+    broken: bool = False
 
 
-def _str_list(v: object) -> list[str]:
-    return [str(x) for x in v] if isinstance(v, list) else []
+KNOWN_KEYS = frozenset({"protect_names", "protect_containers", "model", "llm_enabled", "min_age_minutes",
+                        "login_delay_s"})
+
+
+def _protect_list(cfg: Config, raw: dict, key: str) -> list[str]:
+    v = raw.get(key, [])
+    if isinstance(v, str):
+        cfg.warnings.append(f"config: {key} should be a list; using [{v!r}]")
+        return [v]
+    if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
+        cfg.warnings.append(f"config: {key} must be a list of strings: stopping is disabled until you fix it")
+        cfg.broken = True
+        return []
+    return list(v)
 
 
 def load(path: Path | None = None) -> Config:
@@ -41,10 +56,15 @@ def load(path: Path | None = None) -> Config:
         if not isinstance(raw, dict):
             raise ValueError("top level must be an object")
     except (OSError, ValueError) as e:
-        cfg.warnings.append(f"config ignored ({type(e).__name__}): using defaults")
+        cfg.warnings.append(f"config unreadable ({type(e).__name__}): stopping is disabled until you fix {p}")
+        cfg.broken = True
         return cfg
-    cfg.protect_names = _str_list(raw.get("protect_names"))
-    cfg.protect_containers = _str_list(raw.get("protect_containers"))
+    for key in sorted(set(raw) - KNOWN_KEYS):
+        # a typo such as "protect_container" would silently drop the user's own protection: fail closed
+        cfg.warnings.append(f"config: unknown key {key!r} (typo?): stopping is disabled until you fix it")
+        cfg.broken = True
+    cfg.protect_names = _protect_list(cfg, raw, "protect_names")
+    cfg.protect_containers = _protect_list(cfg, raw, "protect_containers")
     if isinstance(raw.get("model"), str) and raw["model"].strip():
         cfg.model = raw["model"].strip()
     if isinstance(raw.get("llm_enabled"), bool):

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -14,22 +15,34 @@ def state_dir() -> Path:
     return Path(base) / "resource-advisor"
 
 
+def private_state_dir() -> Path:
+    """The state dir, created if needed and always set to 0700 (also fixes installs made with looser modes)."""
+    d = state_dir()
+    d.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.chmod(d, 0o700)
+    return d
+
+
 def log(action: str, **fields: Any) -> None:
     """Never raises: a full disk must not break the UI, but the failure is printed to stderr."""
     rec = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "action": action, **fields}
     try:
-        d = state_dir()
-        d.mkdir(parents=True, exist_ok=True)
-        with open(d / "audit.jsonl", "a", encoding="utf-8") as f:
+        d = private_state_dir()  # what was stopped is nobody else's business
+        fd = os.open(d / "audit.jsonl", os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "a", encoding="utf-8") as f:
             f.write(json.dumps(rec, ensure_ascii=False, default=str) + "\n")
     except OSError as e:
-        print(f"resource-advisor: audit log write failed ({e}); record: {rec}", flush=True)
+        print(f"resource-advisor: audit log write failed ({e}); record: {rec}", file=sys.stderr, flush=True)
 
 
 def tail(n: int = 50) -> list[dict[str, Any]]:
-    p = state_dir() / "audit.jsonl"
+    path = state_dir() / "audit.jsonl"
     try:
-        lines = p.read_text(encoding="utf-8").splitlines()[-n:]
+        with open(path, "rb") as f:  # read only the end: the log is append-only and may grow for months
+            f.seek(0, os.SEEK_END)
+            f.seek(max(0, f.tell() - 256 * 1024))
+            lines = f.read().decode("utf-8", errors="replace").splitlines()[-n:]
     except OSError:
         return []
     out = []

@@ -63,7 +63,9 @@ ChatGPT without a terminal: paste the same prompt and run the commands it gives 
 
 *Ask Claude for a second opinion* sends **only** labels, sizes, ages and the rule verdicts (home paths replaced by `~`,
 no command-line arguments) to `claude -p --model claude-fable-5-2` with all tools disabled. Its advice appears under
-each item and can only move an item towards *keep*.
+each item and can only move an item towards *keep*. Labels include program names and container/stack names: if a
+name itself is confidential, leave the second opinion off (`"llm_enabled": false`). The call uses your Claude Code
+login (subscription usage, no API key, no extra bill).
 
 Stopping: processes get **SIGTERM** (a polite request to quit). If something is still running after 8 seconds, the
 app offers **force-kill (SIGKILL)** for those survivors only, after a second confirmation. Containers get

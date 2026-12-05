@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import http.client
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -39,15 +40,26 @@ def text_report(cands: list[Candidate], totals: dict, warnings: list[str], show_
 
 
 def _running_ui() -> str:
-    """URL of an already running UI of this user, or ""."""
+    """URL (with token fragment) of an already running UI of this user, or ""."""
+    from .server import ui_url
+
     try:
-        port = int((audit.state_dir() / "ui.port").read_text().strip())
+        st = json.loads((audit.state_dir() / "ui.json").read_text(encoding="utf-8"))
+        port, token = int(st["port"]), str(st["token"])
+        if port <= 0 or not token:
+            return ""
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
-        conn.request("GET", "/", headers={"Host": f"127.0.0.1:{port}"})
+        conn.connect()
+        # the listener must be ours: after a crash another local user could have taken the old port
+        my_port = conn.sock.getsockname()[1]
+        if collect.tcp_peer_uid(port, my_port) != os.getuid():
+            conn.close()
+            return ""
+        conn.request("GET", "/api/ping", headers={"Host": f"127.0.0.1:{port}", "X-Token": token})
         ok = conn.getresponse().status == 200
         conn.close()
-        return f"http://127.0.0.1:{port}/" if ok else ""
-    except (OSError, ValueError, http.client.HTTPException):
+        return ui_url(port, token) if ok else ""
+    except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
         return ""
 
 
@@ -58,20 +70,22 @@ def open_ui(open_browser: bool = True, port: int = 0, demo: bool = False) -> Non
     if existing:
         if open_browser:
             webbrowser.open(existing)
-        print(f"Already running: {existing}")
+        print("Already running; opened it in the browser." if open_browser else "Already running.")
         return
     cfg = config.load()
+    state = server.State(cfg, demo=demo)
 
-    def ready(url: str) -> None:
+    def ready(bound_port: int) -> None:
+        url = server.ui_url(bound_port, state.token)
         if not demo:
-            d = audit.state_dir()
-            d.mkdir(parents=True, exist_ok=True)
-            (d / "ui.port").write_text(url.rstrip("/").rsplit(":", 1)[1])
-        print(f"Resource Advisor UI: {url} (closes itself after 20 min without the page open)", flush=True)
+            server.write_ui_state(bound_port, state.token)
+        # the token is printed only when no browser is opened (--no-browser): it is this user's own terminal
+        shown = url if not open_browser else f"http://127.0.0.1:{bound_port}/"
+        print(f"Resource Advisor UI: {shown} (closes itself after 20 min without the page open)", flush=True)
         if open_browser:
             webbrowser.open(url)
 
-    server.serve(server.State(cfg, demo=demo), port=port, on_ready=ready)
+    server.serve(state, port=port, on_ready=ready, on_exit=None if demo else server.clear_ui_state)
 
 
 def login_check(cfg: config.Config) -> int:

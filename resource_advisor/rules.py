@@ -8,7 +8,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 
 from .model import KEEP, PROTECTED, REVIEW, SUGGEST_STOP, Candidate, Container, Proc, Snapshot
-from .protect import container_protection, process_protection, session_descendants
+from .protect import container_protection, is_database_image, is_writer, process_protection, session_descendants
 
 
 @dataclass(frozen=True)
@@ -116,6 +116,10 @@ def app_candidates(snap: Snapshot, th: Thresholds, extra_names: Iterable[str] = 
             verdict = REVIEW
             reason = (f"An app you opened: {size}, {cpu:.1f}% CPU, running {_fmt_age(age)}. "
                       "Quiet for a moment does not mean unused (open tabs, chats). Close it yourself if you are done.")
+        elif any(is_writer(m) for m in members) and rss >= th.idle_app_min_mb:
+            verdict = REVIEW
+            reason = (f"May be writing a backup, copy or install ({size}, {cpu:.1f}% CPU). Low CPU can mean it is "
+                      "waiting on disk or network; stopping it mid-write can leave a broken file.")
         elif cpu < th.idle_cpu_pct and rss >= th.idle_app_min_mb and age >= th.idle_app_min_age_s:
             verdict = SUGGEST_STOP
             reason = (f"Idle: {cpu:.1f}% CPU during the sample, holds {size}, running {_fmt_age(age)}. "
@@ -144,7 +148,8 @@ def stack_candidates(
         mem = round(sum(c.mem_mb for c in members), 1)
         cpu = round(sum(c.cpu_pct for c in members), 1)
         ages = [c.age_s for c in members if c.age_s is not None]
-        age = max(ages) if ages else None
+        # the YOUNGEST member decides: a container restarted a minute ago (migration, restore) protects its stack
+        age = min(ages) if ages and len(ages) == len(members) else None
         prot = next((r for c in members if (r := container_protection(c, extra_patterns))), "")
         size = f"{mem:.0f} MB RAM in {len(members)} container{'s' if len(members) != 1 else ''}"
         if prot:
@@ -159,6 +164,8 @@ def stack_candidates(
             verdict = SUGGEST_STOP
             reason = (f"Idle stack: {cpu:.1f}% CPU, {size}, up {_fmt_age(age)}. "
                       "Stopping keeps its data; 'docker start' brings it back.")
+            if any(is_database_image(c.image) for c in members):
+                reason += " It includes a database: docker stop gives it 60 s to shut down cleanly."
         else:
             verdict, reason = REVIEW, f"{size}, {cpu:.1f}% CPU, up {_fmt_age(age)}. Active or recent."
         out.append(Candidate(

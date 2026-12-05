@@ -34,6 +34,7 @@ class Container:
     cpu_pct: float
     age_s: float | None
     state: str = "running"
+    auto_remove: bool = False  # started with `docker run --rm`: a stop would also delete it
 
 
 @dataclass(frozen=True)

@@ -1,6 +1,6 @@
 name: Release
-# Tag vX.Y.Z -> GitHub Release z auto-generowanymi notes (z tytulow PR-ow).
-# Flow: zaktualizuj CHANGELOG -> git tag v1.2.3 -> git push --tags
+# Tag vX.Y.Z -> GitHub Release with generated notes. Only tag a commit that passed the Quality workflow on main.
+# Flow: update CHANGELOG -> git tag v1.2.3 -> git push --tags
 
 on:
   push:
@@ -9,12 +9,18 @@ on:
 jobs:
   release:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
+      - name: Tag must match the package version
+        run: |
+          v="$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml)"
+          test "v$v" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME != pyproject version $v"; exit 1; }
+          grep -q "__version__ = \"$v\"" resource_advisor/__init__.py
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}

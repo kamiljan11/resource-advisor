@@ -4,7 +4,7 @@ three .desktop files and the icon; uninstall removes exactly those files and not
 from __future__ import annotations
 
 import os
-import shlex
+import re
 import shutil
 import subprocess
 import sys
@@ -41,8 +41,17 @@ def desktop_dir() -> Path | None:
     return p if p.is_dir() else None
 
 
+def exec_quote(arg: str) -> str:
+    """Quote one Exec= argument per the freedesktop Desktop Entry spec (not POSIX shell rules)."""
+    if re.fullmatch(r"[A-Za-z0-9_/.+:=@,-]+", arg):
+        return arg
+    inner = re.sub(r'(["`$\\])', r"\\\1", arg)  # escape " ` $ \ inside double quotes
+    quoted = f'"{inner}"'.replace("%", "%%")
+    return quoted.replace("\\", "\\\\")  # the whole value is also a string: each backslash is written twice
+
+
 def entry(exec_args: str, name: str, comment: str, icon: Path, autostart: bool = False) -> str:
-    exe = shlex.quote(sys.executable)
+    exe = exec_quote(sys.executable)
     lines = [
         "[Desktop Entry]", "Type=Application", f"Name={name}", f"Comment={comment}",
         f"Exec={exe} -m resource_advisor {exec_args}".rstrip(), f"Icon={icon}", "Terminal=false",

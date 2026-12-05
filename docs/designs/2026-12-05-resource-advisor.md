@@ -25,7 +25,7 @@ The only harmful action is ending a process or stopping a container. It is gated
 5. an audit log of every action.
 
 ## Rollback
-Uninstall = `resource-advisor --uninstall-autostart` + `pip uninstall resource-advisor`. A wrongly stopped container
+Uninstall = `resource-advisor --uninstall` + `pipx uninstall resource-advisor`. A wrongly stopped container
 restarts with `docker start <name>`; a stopped app is restarted by the user. Audit log says what was stopped.
 
 ## Logs

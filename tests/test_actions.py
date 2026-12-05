@@ -149,4 +149,4 @@ def test_docker_stop_rejects_odd_ids(monkeypatch):
     monkeypatch.setattr(actions.subprocess, "run", lambda *a, **k: called.append(a))
     assert actions._docker_stop("abc; rm -rf /") is False and called == []
     assert actions._docker_stop("abc123") is True
-    assert called[0][0] == ["docker", "stop", "--time", "20", "abc123"]
+    assert called[0][0] == ["docker", "stop", "--time", "60", "abc123"]
