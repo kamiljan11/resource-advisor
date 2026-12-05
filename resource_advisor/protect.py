@@ -63,8 +63,8 @@ WRITER_NAMES = frozenset({"restic", "borg", "rsync", "rclone", "duplicity", "pg_
                           "ffmpeg", "apt", "apt-get", "dpkg", "snapd", "flatpak", "pip", "npm", "git"})
 
 
-def is_writer(proc) -> bool:
-    return _matches_any(proc.name, WRITER_NAMES) or _matches_any(proc.exe_name, WRITER_NAMES)
+# Databases that run inside a JVM (`java` process): matched against the arguments in collect.jvm_engine.
+JVM_ENGINE_WORDS = ("elasticsearch", "opensearch", "cassandra", "neo4j", "kafka", "zookeeper", "solr", "hbase")
 
 # Words that mark a database in a container image name ("postgres:16", "timescale/timescaledb", ...).
 # Same engines as DATABASE_NAMES (tests keep the two lists in step) plus image-only names.
@@ -131,7 +131,7 @@ def process_protection(
         return "part of an AI agent session (its tools)"
     if any(_matches_any(n, UNSAVED_WORK_NAMES) for n in names):
         return "may hold unsaved work (editor, office, terminal)"
-    if any(_matches_any(n, DATABASE_NAMES) for n in names):
+    if any(_matches_any(n, DATABASE_NAMES) for n in names) or proc.engine:
         return "database engine (stop it with its own tools so no writes are lost)"
     if any(_matches_any(n, GAMING_NAMES) for n in names):
         return "game or game launcher (close it in the app)"
@@ -183,3 +183,8 @@ def scrub(text: str, extra: Mapping[str, str] | None = None) -> str:
         if k:
             out = out.replace(k, v)
     return out
+
+
+def is_writer(proc: Proc) -> bool:
+    """Backup / copy / install program (see WRITER_NAMES)."""
+    return _matches_any(proc.name, WRITER_NAMES) or _matches_any(proc.exe_name, WRITER_NAMES)

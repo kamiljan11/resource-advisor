@@ -28,3 +28,7 @@ Databases: a database *process* running on the host is protected (stopping it by
 container *stack* that includes a database can still be suggested, because `docker stop` asks the engine to shut
 down cleanly and waits 60 s before it escalates; the reason line says so. Containers started with `--rm` are always
 protected, because docker deletes them when they stop.
+
+Local users: the UI accepts connections only from 127.0.0.1 sockets owned by the same uid. The per-run key is passed
+to the browser in the URL fragment, so it can briefly appear in the launcher's command line; that is accepted because
+the same-user check, not the key, is what keeps other accounts out.

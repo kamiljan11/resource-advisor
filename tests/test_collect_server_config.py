@@ -210,7 +210,7 @@ def test_demo_mode_cannot_act(tmp_path, monkeypatch):
 
 def test_other_users_connection_refused_and_audited(ui, tmp_path):
     state, port = ui
-    state.peer_check = lambda client_port, server_port: False
+    state.peer_check = lambda ip, client_port, server_port: False
     assert req(port, "GET", "/")[0] == 403
     assert req(port, "GET", "/api/report", token=state.token)[0] == 403
     log = (tmp_path / "resource-advisor" / "audit.jsonl").read_text()

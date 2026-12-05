@@ -116,7 +116,7 @@ def app_candidates(snap: Snapshot, th: Thresholds, extra_names: Iterable[str] = 
             verdict = REVIEW
             reason = (f"An app you opened: {size}, {cpu:.1f}% CPU, running {_fmt_age(age)}. "
                       "Quiet for a moment does not mean unused (open tabs, chats). Close it yourself if you are done.")
-        elif any(is_writer(m) for m in members) and rss >= th.idle_app_min_mb:
+        elif any(is_writer(p) for p in members + [by_pid[pid] for pid in extra_pids]):
             verdict = REVIEW
             reason = (f"May be writing a backup, copy or install ({size}, {cpu:.1f}% CPU). Low CPU can mean it is "
                       "waiting on disk or network; stopping it mid-write can leave a broken file.")

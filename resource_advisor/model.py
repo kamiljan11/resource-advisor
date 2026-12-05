@@ -22,6 +22,7 @@ class Proc:
     tty: bool = False
     unit: str = ""  # systemd unit that owns it when that unit is a background service, else ""
     desktop_app: bool = False  # launched by the user from the desktop (app-*/snap.*/flatpak scope)
+    engine: str = ""  # known database/writer word found in the arguments of a JVM process; only this word is kept
 
 
 @dataclass(frozen=True)

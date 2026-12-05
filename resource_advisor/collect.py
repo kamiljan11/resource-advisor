@@ -16,7 +16,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .model import Container, DiskEntry, Proc, Snapshot
-from .protect import scrub
+from .protect import JVM_ENGINE_WORDS, scrub
 
 PROC = Path("/proc")
 CMD_TIMEOUT_S = 20
@@ -221,7 +221,7 @@ def collect_procs(sample_s: float, warnings: list[str]) -> list[Proc]:
             cpu_pct=round(100.0 * dt / hz / sample_s, 1) if sample_s > 0 else 0.0,
             age_s=max(0.0, uptime - start_ticks / hz), start_ticks=start_ticks,
             gpu_mb=nvidia.get(pid, 0.0) or _gpu_fdinfo(pid), tty=tty_nr != 0,
-            unit=parse_service_unit(cgroup), desktop_app=is_desktop_app(cgroup),
+            unit=parse_service_unit(cgroup), desktop_app=is_desktop_app(cgroup), engine=jvm_engine(exe_name, argv),
         ))
     return procs
 
@@ -392,10 +392,18 @@ def snapshot(sample_s: float = 2.0, with_disk: bool = True) -> Snapshot:
     )
 
 
-def parse_tcp_owner(table_text: str, client_port: int, server_port: int) -> int | None:
-    """Owner uid of the loopback socket (127.0.0.1:client_port -> 127.0.0.1:server_port) in /proc/net/tcp text."""
-    local = f"0100007F:{client_port:04X}"
-    remote = f"0100007F:{server_port:04X}"
+def jvm_engine(exe_name: str, argv: list[str]) -> str:
+    """Known database inside a `java` process (comm/exe say only "java"). Returns one word, never arguments."""
+    if exe_name != "java" and not (argv and os.path.basename(argv[0]) == "java"):
+        return ""
+    text = " ".join(argv).lower()
+    return next((w for w in JVM_ENGINE_WORDS if w in text), "")
+
+
+def parse_tcp_owner(table_text: str, local_port: int, remote_port: int) -> int | None:
+    """Owner uid of the loopback socket (127.0.0.1:local_port -> 127.0.0.1:remote_port) in /proc/net/tcp text."""
+    local = f"0100007F:{local_port:04X}"
+    remote = f"0100007F:{remote_port:04X}"
     for line in table_text.splitlines()[1:]:
         cols = line.split()
         if len(cols) > 7 and cols[1] == local and cols[2] == remote:
@@ -406,9 +414,11 @@ def parse_tcp_owner(table_text: str, client_port: int, server_port: int) -> int 
     return None
 
 
-def tcp_peer_uid(client_port: int, server_port: int) -> int | None:
-    """uid owning the client end of a loopback connection to our server, None when it cannot be found."""
-    return parse_tcp_owner(_read(PROC / "net" / "tcp"), client_port, server_port)
+def loopback_socket_uid(local_port: int, remote_port: int) -> int | None:
+    """uid owning the 127.0.0.1:local_port -> 127.0.0.1:remote_port socket, None when not found.
+
+    Server side: (client port, our port) = who connected to us. Client side: (server port, our port) = who listens."""
+    return parse_tcp_owner(_read(PROC / "net" / "tcp"), local_port, remote_port)
 
 
 def proc_identity(pid: int) -> tuple[int, int] | None:

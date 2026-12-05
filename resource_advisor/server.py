@@ -52,8 +52,12 @@ class RefusalLog:
         return True
 
 
-def _peer_is_me(client_port: int, server_port: int) -> bool:
-    return collect.tcp_peer_uid(client_port, server_port) == os.getuid()
+def _peer_is_me(client_ip: str, client_port: int, server_port: int) -> bool:
+    # /proc/net/tcp lookups below are for 127.0.0.1 only; any other source address (127.0.0.2, ...) is refused, or
+    # another user could reuse the port number of our browser's connection from a different loopback address
+    if client_ip != "127.0.0.1":
+        return False
+    return collect.loopback_socket_uid(client_port, server_port) == os.getuid()
 
 
 def _refuse_signal(pid: int, sig: int) -> None:
@@ -161,7 +165,7 @@ def make_handler(state: State, port_ref: list[int]):
 
         def _host_ok(self) -> bool:
             port = port_ref[0]
-            if not state.peer_check(self.client_address[1], port):
+            if not state.peer_check(self.client_address[0], self.client_address[1], port):
                 return False
             return self.headers.get("Host", "") in (f"127.0.0.1:{port}", f"localhost:{port}")
 

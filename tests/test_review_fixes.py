@@ -153,3 +153,28 @@ def test_running_ui_found_only_with_live_own_listener(tmp_path, monkeypatch):
     assert cli._running_ui() == server.ui_url(ports[0], state.token)
     server.write_ui_state(ports[0], "wrong-key")
     assert cli._running_ui() == ""
+
+
+def test_peer_from_other_loopback_address_is_refused():
+    from resource_advisor import server
+
+    # 127.0.0.2 could reuse the port number of our own browser connection: never looked up, always refused
+    assert server._peer_is_me("127.0.0.2", 50000, 8000) is False
+
+
+def test_database_inside_java_is_protected():
+    from resource_advisor import collect
+
+    es = ["java", "-Xms1g", "org.elasticsearch.bootstrap.Elasticsearch"]
+    assert collect.jvm_engine("java", es) == "elasticsearch"
+    assert collect.jvm_engine("java", ["java", "-jar", "my-tool.jar"]) == ""
+    assert collect.jvm_engine("python3", ["python3", "kafka_client.py"]) == ""
+    p = dataclasses.replace(proc("java", rss=2000, age_h=30), engine="elasticsearch")
+    assert rules.evaluate(snap([p]))[0].verdict == PROTECTED
+
+
+def test_wrapper_whose_child_writes_is_not_suggested():
+    parent = proc("backup-job", pid=7000, rss=900, age_h=30)
+    child = proc("restic", pid=7001, ppid=7000, rss=60, age_h=30)
+    cands = rules.evaluate(snap([parent, child]))
+    assert all(c.verdict != SUGGEST_STOP for c in cands)

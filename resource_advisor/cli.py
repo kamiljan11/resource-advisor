@@ -52,7 +52,7 @@ def _running_ui() -> str:
         conn.connect()
         # the listener must be ours: after a crash another local user could have taken the old port
         my_port = conn.sock.getsockname()[1]
-        if collect.tcp_peer_uid(port, my_port) != os.getuid():
+        if collect.loopback_socket_uid(port, my_port) != os.getuid():
             conn.close()
             return ""
         conn.request("GET", "/api/ping", headers={"Host": f"127.0.0.1:{port}", "X-Token": token})
