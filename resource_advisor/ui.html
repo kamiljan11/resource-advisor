@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Resource Advisor</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1d232b; --mute:#5d6875; --line:#e2e6eb; --go:#1f7a4d; --warn:#9a5b00;
+          --stop:#b3261e; --prot:#6b7280; --acc:#2557d6; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#14171b; --card:#1d2228; --ink:#e7eaee; --mute:#9aa4af;
+          --line:#2d343c; --go:#4cc38a; --warn:#e0a84a; --stop:#ff6b62; --prot:#8b95a1; --acc:#7aa2ff; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.45 system-ui, -apple-system, "Segoe UI", Ubuntu, sans-serif; background:var(--bg); color:var(--ink); }
+  header { padding:18px 24px 8px; display:flex; flex-wrap:wrap; gap:12px; align-items:baseline; }
+  h1 { font-size:20px; margin:0 12px 0 0; }
+  h2 { font-size:16px; margin:22px 0 8px; }
+  main { padding:0 24px 40px; max-width:1180px; }
+  .muted { color:var(--mute); }
+  .tiles { display:flex; flex-wrap:wrap; gap:10px; margin:10px 0 4px; }
+  .tile { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 14px; min-width:150px; }
+  .tile b { display:block; font-size:19px; font-variant-numeric:tabular-nums; }
+  .bar { position:sticky; top:0; z-index:2; background:var(--bg); padding:10px 0; display:flex; flex-wrap:wrap; gap:8px; align-items:center; border-bottom:1px solid var(--line); }
+  button { font:inherit; border:1px solid var(--line); background:var(--card); color:var(--ink); border-radius:8px; padding:7px 13px; cursor:pointer; }
+  button:hover:not(:disabled) { border-color:var(--acc); }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  button.primary { background:var(--stop); border-color:var(--stop); color:#fff; }
+  button.accent { background:var(--acc); border-color:var(--acc); color:#fff; }
+  table { width:100%; border-collapse:collapse; background:var(--card); border:1px solid var(--line); border-radius:10px; overflow:hidden; }
+  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { font-size:12px; text-transform:uppercase; letter-spacing:.04em; color:var(--mute); font-weight:600; }
+  td.num { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .name { font-weight:600; word-break:break-word; }
+  .why { color:var(--mute); font-size:13.5px; margin-top:2px; }
+  .llm { font-size:13px; margin-top:3px; color:var(--acc); }
+  .pill { display:inline-block; font-size:12px; padding:1px 8px; border-radius:99px; border:1px solid currentColor; white-space:nowrap; }
+  .suggest_stop { color:var(--stop); } .review { color:var(--warn); } .keep { color:var(--go); } .protected { color:var(--prot); }
+  tr.prot td { opacity:.7; }
+  details { margin-top:14px; }
+  summary { cursor:pointer; color:var(--mute); }
+  .warn { background:#fff4e0; color:#6b4300; border:1px solid #f0d29a; border-radius:8px; padding:8px 12px; margin:8px 0; }
+  @media (prefers-color-scheme: dark) { .warn { background:#3a2c12; color:#f3d8a5; border-color:#6b5320; } }
+  dialog { border:1px solid var(--line); border-radius:12px; background:var(--card); color:var(--ink); max-width:760px; width:92vw; padding:20px 22px; }
+  dialog::backdrop { background:rgba(0,0,0,.45); }
+  dialog ul { max-height:300px; overflow:auto; padding-left:20px; margin:6px 0; }
+  .row { display:flex; gap:10px; justify-content:flex-end; margin-top:16px; flex-wrap:wrap; }
+  .big { font-size:17px; font-weight:600; }
+  #status { min-height:20px; }
+  label.confirm { display:flex; gap:8px; align-items:flex-start; margin-top:12px; font-weight:600; }
+  input[type=checkbox] { width:18px; height:18px; accent-color:var(--stop); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Resource Advisor</h1>
+  <span class="muted" id="sub">Reading this computer...</span>
+</header>
+<main>
+  <div class="tiles" id="tiles"></div>
+  <div id="context" class="muted"></div>
+  <div id="warnings"></div>
+
+  <div class="bar">
+    <button class="accent" id="selectSuggested" title="Tick every item marked 'suggest stop'">Select all suggested</button>
+    <button id="clearSel">Clear selection</button>
+    <button class="primary" id="stopSel" disabled>Stop selected...</button>
+    <button id="ask">Ask Claude for a second opinion</button>
+    <button id="refresh">Refresh</button>
+    <span id="status" class="muted"></span>
+  </div>
+  <p class="muted" style="margin:8px 0 12px">Nothing happens without your click. Stopping shows a preview first and asks
+    you to confirm. Protected items (system, session, password managers, AI sessions, editors, services, other users)
+    are never selectable. This app never deletes files.</p>
+
+  <table>
+    <thead><tr><th style="width:34px"></th><th>What</th><th>Verdict</th><th class="num">RAM</th><th class="num">CPU</th><th class="num">GPU</th><th class="num">Running</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+
+  <details id="protBox"><summary id="protSum">Protected</summary>
+    <p class="muted">Never offered for stopping. The reason is shown under each name.</p>
+    <table><thead><tr><th>What</th><th class="num">RAM</th><th class="num">CPU</th><th class="num">Running</th></tr></thead>
+      <tbody id="protRows"></tbody></table>
+  </details>
+
+  <h2>Disk (report only)</h2>
+  <p class="muted">Suggestions only. Resource Advisor does not delete anything; use your own tools if you want space back.</p>
+  <table><thead><tr><th>Where</th><th class="num">Size / free</th><th>Note</th></tr></thead><tbody id="disk"></tbody></table>
+
+  <details id="auditBox"><summary>Recent actions (audit log)</summary><ul id="audit"></ul></details>
+</main>
+
+<dialog id="dlg">
+  <div id="dlgBody"></div>
+  <div class="row" id="dlgButtons"></div>
+</dialog>
+
+<script>
+"use strict";
+const TOKEN = "__TOKEN__";
+const VERDICT_TEXT = { suggest_stop: "suggest stop", review: "your call", keep: "keep", protected: "protected" };
+const selected = new Set();
+let report = null;
+
+const $ = (id) => document.getElementById(id);
+function el(tag, props = {}, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === "class") n.className = v; else if (k === "text") n.textContent = v; else if (k.startsWith("on")) n.addEventListener(k.slice(2), v); else n.setAttribute(k, v);
+  }
+  for (const k of kids) if (k != null) n.append(k);
+  return n;
+}
+async function api(path, body) {
+  const opt = { headers: { "X-Token": TOKEN } };
+  if (body !== undefined) { opt.method = "POST"; opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
+  const r = await fetch(path, opt);
+  const data = await r.json().catch(() => ({ error: "bad response" }));
+  if (!r.ok && !data.error) data.error = "HTTP " + r.status;
+  return data;
+}
+const mb = (v) => v >= 1024 ? (v / 1024).toFixed(1) + " GB" : Math.round(v) + " MB";
+function age(s) { if (s == null) return "?"; if (s >= 86400) return (s / 86400).toFixed(1) + " d"; if (s >= 3600) return (s / 3600).toFixed(1) + " h"; return Math.round(s / 60) + " min"; }
+function status(t) { $("status").textContent = t; }
+
+function render() {
+  const t = report.totals;
+  $("sub").textContent = "Snapshot " + new Date(report.taken_at * 1000).toLocaleTimeString() + " · v" + report.version;
+  $("tiles").replaceChildren(
+    el("div", { class: "tile" }, el("span", { class: "muted", text: "RAM free" }), el("b", { text: mb(t.ram_available_mb) + " / " + mb(t.ram_total_mb) })),
+    el("div", { class: "tile" }, el("span", { class: "muted", text: "Load (1 min)" }), el("b", { text: t.load_1m + " on " + t.cpu_count + " cores" })),
+    t.vram_total_mb ? el("div", { class: "tile" }, el("span", { class: "muted", text: "GPU memory" }), el("b", { text: mb(t.vram_used_mb) + " / " + mb(t.vram_total_mb) })) : null,
+    el("div", { class: "tile" }, el("span", { class: "muted", text: "Suggested to stop" }),
+      el("b", { text: report.candidates.filter((c) => c.verdict === "suggest_stop").length + " items, " +
+        mb(report.candidates.filter((c) => c.verdict === "suggest_stop").reduce((a, c) => a + c.rss_mb, 0)) })),
+  );
+  $("context").textContent = report.memory_context;
+  $("warnings").replaceChildren(...report.warnings.map((w) => el("div", { class: "warn", text: w })));
+  $("ask").disabled = !report.llm.available;
+  $("ask").title = report.llm.available ? "Runs " + report.llm.model + " through your Claude Code login" : "Claude Code CLI not found: rules only";
+
+  const prots = report.candidates.filter((c) => c.verdict === "protected");
+  $("protSum").textContent = "Protected (" + prots.length + "), never offered";
+  $("protRows").replaceChildren(...prots.map((c) => el("tr", {},
+    el("td", {}, el("div", { class: "name", text: (c.kind === "stack" ? "Containers: " : "") + c.label }),
+      el("div", { class: "why", text: c.reason })),
+    el("td", { class: "num", text: mb(c.rss_mb) }), el("td", { class: "num", text: c.cpu_pct.toFixed(1) + "%" }),
+    el("td", { class: "num", text: age(c.age_s) }))));
+  const rows = report.candidates.filter((c) => c.verdict !== "protected").map((c) => {
+    const prot = c.verdict === "protected";
+    const box = el("input", { type: "checkbox", "aria-label": "select " + c.label });
+    box.checked = selected.has(c.id);
+    box.disabled = prot;
+    box.addEventListener("change", () => { box.checked ? selected.add(c.id) : selected.delete(c.id); updateBar(); });
+    return el("tr", { class: prot ? "prot" : "" },
+      el("td", {}, box),
+      el("td", {}, el("div", { class: "name", text: (c.kind === "stack" ? "Containers: " : "") + c.label }),
+        el("div", { class: "why", text: c.reason }), c.llm_note ? el("div", { class: "llm", text: "Claude: " + c.llm_note }) : null),
+      el("td", {}, el("span", { class: "pill " + c.verdict, text: VERDICT_TEXT[c.verdict] || c.verdict })),
+      el("td", { class: "num", text: mb(c.rss_mb) }),
+      el("td", { class: "num", text: c.cpu_pct.toFixed(1) + "%" }),
+      el("td", { class: "num", text: c.gpu_mb ? mb(c.gpu_mb) : "" }),
+      el("td", { class: "num", text: age(c.age_s) }));
+  });
+  $("rows").replaceChildren(...rows);
+  $("disk").replaceChildren(...report.disk.map((d) => el("tr", {},
+    el("td", {}, el("div", { class: "name", text: d.label }), el("div", { class: "why", text: d.path })),
+    el("td", { class: "num", text: d.size_gb + " GB" }), el("td", { class: "why", text: d.note }))));
+  for (const id of [...selected]) if (!report.candidates.some((c) => c.id === id && c.verdict !== "protected")) selected.delete(id);
+  updateBar();
+}
+function updateBar() {
+  $("stopSel").disabled = selected.size === 0;
+  $("stopSel").textContent = selected.size ? "Stop selected (" + selected.size + ")..." : "Stop selected...";
+}
+async function load(refresh) {
+  status(refresh ? "Measuring (2 s sample)..." : "Loading...");
+  const r = await api("/api/report" + (refresh ? "?refresh=1" : ""));
+  if (r.error) { status("Error: " + r.error); return; }
+  report = r; render(); status(""); loadAudit();
+}
+async function loadAudit() {
+  const r = await api("/api/audit");
+  $("audit").replaceChildren(...(r.entries || []).reverse().map((e) =>
+    el("li", { text: e.ts + " " + e.action + " " + JSON.stringify(Object.fromEntries(Object.entries(e).filter(([k]) => !["ts", "action"].includes(k)))) })));
+}
+
+function dialog(body, buttons) {
+  $("dlgBody").replaceChildren(...body);
+  $("dlgButtons").replaceChildren(...buttons);
+  if (!$("dlg").open) $("dlg").showModal();
+}
+const close = () => $("dlg").close();
+
+async function preview() {
+  status("Checking again before anything happens...");
+  const p = await api("/api/preview", { ids: [...selected] });
+  status("");
+  if (p.error) { dialog([el("p", { class: "big", text: "Not possible" }), el("p", { text: p.error })], [el("button", { text: "Close", onclick: close })]); return; }
+  const body = [el("p", { class: "big", text: "Preview: this is exactly what will end" })];
+  if (p.items.length) {
+    body.push(el("p", { text: p.items.length + " item(s) · " + p.process_count + " process(es) · " + p.container_count + " container(s) · about " + mb(p.ram_mb) + " RAM" }));
+    body.push(el("ul", {}, ...p.items.map((i) => el("li", {}, el("b", { text: i.label }), el("div", { class: "why", text: i.reason })))));
+    body.push(el("details", {}, el("summary", { text: "Show every process / container (" + p.targets.length + ")" }),
+      el("ul", {}, ...p.targets.map((t) => el("li", { text: (t.kind === "container" ? "container " : "") + t.label + " · " + mb(t.rss_mb) })))));
+  }
+  if (p.llm_warnings.length) body.push(el("div", { class: "warn" }, el("b", { text: "Claude advises caution: " }),
+    ...p.llm_warnings.map((w) => el("div", { text: w.label + ": " + w.note }))));
+  if (p.refused.length) body.push(el("div", { class: "warn" }, el("b", { text: "Will NOT be stopped: " }),
+    ...p.refused.map((r) => el("div", { text: (r.label || r.id) + ": " + r.reason }))));
+  if (!p.plan_id) { dialog(body, [el("button", { text: "Close", onclick: close })]); return; }
+  const go = el("button", { class: "primary", text: "Stop " + p.items.length + " item(s)", disabled: "" });
+  const ok = el("input", { type: "checkbox" });
+  ok.addEventListener("change", () => { go.disabled = !ok.checked; });
+  body.push(el("p", { class: "muted", text: "Processes get SIGTERM (a polite request to quit, they can save state). Containers get 'docker stop' (data is kept, 'docker start' brings them back). Unsaved work in these apps may be lost." }));
+  body.push(el("label", { class: "confirm" }, ok, el("span", { text: "I checked the list above and want to stop exactly this." })));
+  go.addEventListener("click", () => execute(p.plan_id));
+  dialog(body, [el("button", { text: "Cancel", onclick: close }), go]);
+}
+async function execute(planId) {
+  dialog([el("p", { class: "big", text: "Stopping... waiting up to 8 s for programs to quit" })], []);
+  const r = await api("/api/stop", { plan_id: planId, confirm: true });
+  if (r.error) { dialog([el("p", { class: "big", text: "Not done" }), el("p", { text: r.error })], [el("button", { text: "Close", onclick: () => { close(); load(true); } })]); return; }
+  selected.clear();
+  const body = [el("p", { class: "big", text: "Done" })];
+  if (r.stopped.length) body.push(el("p", { text: "Stopped: " + r.stopped.join(", ") }));
+  for (const [k, title] of [["skipped", "Skipped"], ["failed", "Failed"]]) if (r[k].length) body.push(el("div", { class: "warn", text: title + ": " + r[k].map((x) => x.label + " (" + x.reason + ")").join(", ") }));
+  const buttons = [el("button", { text: "Close", onclick: () => { close(); load(true); } })];
+  if (r.force_plan_id) {
+    body.push(el("div", { class: "warn" }, el("b", { text: "Still running after 8 s: " }), el("span", { text: r.survivors.join(", ") })));
+    body.push(el("p", { text: "Force-kill (SIGKILL) ends them immediately with no chance to save. Only do this if you are sure." }));
+    const ok = el("input", { type: "checkbox" });
+    const force = el("button", { class: "primary", text: "Force-kill " + r.survivors.length, disabled: "" });
+    ok.addEventListener("change", () => { force.disabled = !ok.checked; });
+    force.addEventListener("click", async () => {
+      const k = await api("/api/force", { plan_id: r.force_plan_id, confirm: true });
+      dialog([el("p", { class: "big", text: k.error ? "Not done" : "Force-kill done" }),
+        el("p", { text: k.error || ("Killed: " + (k.killed.join(", ") || "none") + (k.skipped.length ? " · skipped: " + k.skipped.join(", ") : "")) })],
+        [el("button", { text: "Close", onclick: () => { close(); load(true); } })]);
+    });
+    body.push(el("label", { class: "confirm" }, ok, el("span", { text: "Yes, force-kill these" })));
+    buttons.push(force);
+  }
+  dialog(body, buttons);
+}
+async function ask() {
+  $("ask").disabled = true;
+  status("Asking Claude (" + report.llm.model + ")... up to a few minutes");
+  const r = await api("/api/advice", {});
+  $("ask").disabled = false;
+  if (r.error) { status(r.error); return; }
+  status("Claude answered for " + Object.keys(r.advice || {}).length + " item(s). Its advice can only make items more cautious.");
+  const rep = await api("/api/report"); if (!rep.error) { report = rep; render(); }
+}
+
+$("selectSuggested").addEventListener("click", () => { for (const c of report.candidates) if (c.verdict === "suggest_stop") selected.add(c.id); render(); });
+$("clearSel").addEventListener("click", () => { selected.clear(); render(); });
+$("stopSel").addEventListener("click", preview);
+$("ask").addEventListener("click", ask);
+$("refresh").addEventListener("click", () => load(true));
+setInterval(() => api("/api/ping"), 60000);
+load(false);
+</script>
+</body>
+</html>
